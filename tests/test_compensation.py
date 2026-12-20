@@ -102,11 +102,24 @@ def test_altitude(smbus2_mock, bme280, mode):
     dev.read_i2c_block_data = Mock(wraps=dev.read_i2c_block_data)
     dev.write_i2c_block_data = Mock(wraps=dev.write_i2c_block_data)
 
+    def check_single_measurement():
+        reads = [reg for (_, reg, _), _ in dev.read_i2c_block_data.call_args_list]
+        modes = [data[0] & 0b11 for (_, reg, data), _ in dev.write_i2c_block_data.call_args_list if reg == 0xF4]
+        assert reads.count(0xF7) == 1
+        if mode == "forced":
+            assert modes in ([0b01], [0b10])  # Both select forced mode.
+        else:
+            assert not modes
+        dev.read_i2c_block_data.reset_mock()
+        dev.write_i2c_block_data.reset_mock()
+
     assert round(sensor.get_altitude(), 4) == round(TEST_ALT_CMP, 4)
-    data_reads = [call for call in dev.read_i2c_block_data.call_args_list if call.args[1] == 0xF7]
-    assert len(data_reads) == 1
-    measurement_writes = [call for call in dev.write_i2c_block_data.call_args_list if call.args[1] == 0xF4]
-    assert len(measurement_writes) == (1 if mode == "forced" else 0)
+    check_single_measurement()
+
+    # Raise the pressure slightly and use the first reading as the local baseline.
+    dev.regs[0xF8] -= 1
+    assert round(sensor.get_altitude(qnh=TEST_PRES_CMP), 4) == -0.2156
+    check_single_measurement()
 
 
 def test_humidity(smbus2_mock, bme280):
