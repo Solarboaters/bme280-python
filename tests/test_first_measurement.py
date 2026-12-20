@@ -50,15 +50,16 @@ class ConvertingDevice(MockSMBus):
 
 
 # Maximum conversion times from Bosch BME280 datasheet, section 9.1.
-@pytest.mark.parametrize("oversampling,conversion_seconds", [(1, 0.0093), (16, 0.1128)])
-def test_first_normal_measurement(bme280, monkeypatch, oversampling, conversion_seconds):
+@pytest.mark.parametrize("temperature,pressure,humidity,conversion_seconds", [(1, 1, 1, 0.0093), (1, 16, 2, 0.0461), (16, 16, 16, 0.1128)])
+def test_first_normal_measurement(bme280, monkeypatch, temperature, pressure, humidity, conversion_seconds):
     clock = [0.0]
     monkeypatch.setattr(bme280.time, "sleep", lambda duration: clock.__setitem__(0, clock[0] + duration))
     bus = ConvertingDevice(clock, conversion_seconds)
     sensor = bme280.BME280(i2c_dev=bus)
-    sensor.setup(temperature_oversampling=oversampling, pressure_oversampling=oversampling, humidity_oversampling=oversampling)
+    sensor.setup(temperature_oversampling=temperature, pressure_oversampling=pressure, humidity_oversampling=humidity)
     assert sensor.get_pressure() == pytest.approx(TEST_PRES_CMP)
     elapsed = clock[0]
+    assert elapsed == pytest.approx(bus.ready_at)  # Avoid waiting longer than this configuration needs.
     assert sensor.get_pressure() == pytest.approx(TEST_PRES_CMP)
     assert clock[0] == elapsed  # No extra delay for subsequent normal-mode reads.
 
@@ -70,11 +71,13 @@ def test_implicit_setup_waits_for_first_measurement(bme280, monkeypatch):
     assert sensor.get_pressure() == pytest.approx(TEST_PRES_CMP)
 
 
-def test_forced_setup_does_not_start_a_conversion(bme280, monkeypatch):
+def test_forced_mode_starts_conversion_only_on_read(bme280, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(bme280.time, "sleep", lambda duration: clock.__setitem__(0, clock[0] + duration))
     bus = ConvertingDevice(clock, 0.1128)
     sensor = bme280.BME280(i2c_dev=bus)
     sensor.setup(mode="forced")
-    assert bus.ready_at is None
+    assert bus.regs[0xF4] & 0x03 == 0  # CTRL_MEAS mode bits indicate sleep.
     assert clock[0] == pytest.approx(0.1)  # Existing reset delay only.
+    sensor.get_pressure()
+    assert bus.regs[0xF4] & 0x03 in (1, 2)  # Both encodings select forced mode.
